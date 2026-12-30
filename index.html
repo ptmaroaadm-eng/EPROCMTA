@@ -2325,9 +2325,9 @@ BANK BRI 1073 01 000463 56 3 A.N PT MAROA TUNGGA ABADI</textarea>
                 doc.setTextColor(0, 0, 0);
             }
 
-            // Nama file: QUOTATION_<No Quotation>_<Keterangan>
-            let fileName = ['QUOTATION', q.id, (q.ref || '').trim().slice(0, 80)].filter(Boolean).join('_')
-                .replace(/[\\/:*?"<>|\r\n]+/g, '_');
+            // Nama file: QUOTATION <nomor urut> <Keterangan>, contoh: QUOTATION 2025 STM WBN PR 1050017741
+            let fileName = ['QUOTATION', String(q.id).split('/')[0], q.ref || ''].join(' ')
+                .replace(/[\\/:*?"<>|_\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
             doc.save(`${fileName}.pdf`);
             showToast('PDF Quotation berhasil diunduh.', 'success');
         }
