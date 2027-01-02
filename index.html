@@ -1112,59 +1112,73 @@ BANK BRI 1073 01 000463 56 3 A.N PT MAROA TUNGGA ABADI</textarea>
             `;
         }
 
+        // SITE dibaca dari Keterangan quotation. Tambahkan nama site baru di daftar ini.
+        const SITES = ['WBN', 'MBMA', 'SAMPALA', 'HJM'];
+        const openFolders = new Set();
+
+        // { PERUSAHAAN: { SITE: Map(kunci item, item terbaru) } }
+        function masterFolders() {
+            let folders = {};
+            let folder = name => {
+                name = (name || 'TANPA NAMA').trim().toUpperCase();
+                if (!folders[name]) {
+                    folders[name] = {};
+                    if (/SINAR TERANG|\bSTM\b/.test(name)) SITES.forEach(x => folders[name][x] = new Map());
+                }
+                return folders[name];
+            };
+            DB.get('customers').forEach(c => folder(c.name));
+            [...DB.get('quotations')].sort((x, y) => String(x.date).localeCompare(String(y.date))).forEach(q => {
+                let comp = folder(getCustomerName(q.customerId));
+                let ref = String(q.ref || '').toUpperCase();
+                let site = SITES.find(x => new RegExp('(^|[^A-Z])' + x + '([^A-Z]|$)').test(ref)) || 'TANPA SITE';
+                comp[site] = comp[site] || new Map();
+                (q.items || []).forEach(it => {
+                    let key = String(it.spec || it.desc || '').trim().toUpperCase();
+                    if (key) comp[site].set(key, { ...it, quote: q.id });
+                });
+            });
+            return folders;
+        }
+
         function renderProducts(container) {
-            let prods = DB.get('products');
+            let esc = v => escapeHtml(String(v || '-'));
+            let folder = (key, title, count, body, cls) => `
+                <details class="master-folder ${cls} border border-slate-200 rounded-lg bg-white mb-2" data-key="${escapeHtml(key)}" ${openFolders.has(key) ? 'open' : ''}
+                    ontoggle="if (!document.getElementById('searchMasterProduct').value) openFolders[this.open ? 'add' : 'delete'](this.dataset.key)">
+                    <summary class="cursor-pointer px-4 py-3 text-sm font-bold text-slate-700"><i class="fas fa-folder text-amber-500 mr-2"></i>${escapeHtml(title)}<span class="ml-2 text-[10px] text-slate-400">${count} item</span></summary>
+                    <div class="px-3 pb-3">${body}</div>
+                </details>`;
+            let table = items => items.length === 0 ? `<p class="text-xs text-slate-400 italic px-2">Belum ada item.</p>` : `
+                <div class="overflow-x-auto"><table class="w-full text-left text-xs whitespace-nowrap">
+                    <thead class="text-[10px] uppercase text-slate-500 border-b"><tr><th class="p-2">MPN / Part No</th><th class="p-2">Deskripsi</th><th class="p-2">UOM</th><th class="p-2 text-right">Harga Terakhir</th><th class="p-2">Quotation</th></tr></thead>
+                    <tbody>${items.map(i => `<tr class="prod-row border-b border-slate-100"><td class="p-2 font-mono font-bold text-blue-700">${esc(i.spec)}</td><td class="p-2">${esc(i.desc)}</td><td class="p-2">${esc(i.uom)}</td><td class="p-2 text-right font-bold">${formatCurrency(i.price || 0)}</td><td class="p-2 text-slate-500">${esc(i.quote)}</td></tr>`).join('')}</tbody>
+                </table></div>`;
+            let folders = masterFolders();
+            let html = Object.keys(folders).sort().map(name => {
+                let sites = folders[name];
+                let inner = Object.keys(sites).map(site => folder(name + '|' + site, 'SITE ' + site, sites[site].size, table([...sites[site].values()]), 'site-folder')).join('');
+                let total = Object.values(sites).reduce((n, m) => n + m.size, 0);
+                return folder(name, name, total, inner || table([]), 'company-folder');
+            }).join('');
+
             container.innerHTML = `
-                <div class="fade-in h-full flex flex-col">
-                    <div class="mb-4">
-                        <h2 class="text-xl font-bold text-slate-800">Master Data Produk & Part</h2>
-                        <p class="text-xs text-slate-500 mt-1">Katalog item yang pernah dimasukkan ke dalam sistem via Quotation.</p>
-                    </div>
-                    <div class="bg-white border border-slate-200 rounded-xl shadow-sm flex-1 flex flex-col overflow-hidden">
-                        <div class="p-4 border-b border-slate-100 bg-slate-50">
-                            <input type="text" id="searchMasterProduct" onkeyup="filterMasterProducts()" placeholder="Cari Part No / Nama..." class="w-full max-w-sm px-4 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:border-blue-500">
-                        </div>
-                        <div class="overflow-auto flex-1">
-                            <table class="w-full text-left border-collapse whitespace-nowrap" id="masterProductsTable">
-                                <thead class="bg-slate-50 sticky top-0 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500 z-10">
-                                    <tr>
-                                        <th class="px-4 py-3 pl-6 w-10 text-center">NO</th>
-                                        <th class="px-4 py-3">MPN / PART NO</th>
-                                        <th class="px-4 py-3">NAMA / DESKRIPSI BARANG</th>
-                                        <th class="px-4 py-3 text-center">UOM</th>
-                                        <th class="px-4 py-3 text-right pr-6">HARGA TERAKHIR</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-slate-100 text-sm">
-                                    ${prods.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-slate-400 italic">Katalog produk masih kosong.</td></tr>` :
-                    prods.map((p, index) => `
-                                        <tr class="hover:bg-slate-50 prod-row">
-                                            <td class="px-4 py-3 pl-6 text-center text-xs text-slate-400">${index + 1}</td>
-                                            <td class="px-4 py-3 font-mono text-blue-700 font-bold text-xs prod-search">${p.partNo}</td>
-                                            <td class="px-4 py-3 font-medium text-slate-700 truncate max-w-[300px] prod-search" title="${p.name}">${p.name}</td>
-                                            <td class="px-4 py-3 text-center"><span class="px-2 py-1 bg-slate-100 border rounded text-[10px] font-bold text-slate-600">${p.uom}</span></td>
-                                            <td class="px-4 py-3 text-right font-bold text-slate-800 pr-6">${formatCurrency(p.lastPrice)}</td>
-                                        </tr>
-                                    `).join('')}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-            `;
+                <div class="fade-in">
+                    <h2 class="text-xl font-bold text-slate-800">Master Data Produk & Part</h2>
+                    <p class="text-xs text-slate-500 mt-1 mb-3">Dikelompokkan per perusahaan dan SITE. SITE diambil dari Keterangan quotation.</p>
+                    <input type="text" id="searchMasterProduct" oninput="filterMasterProducts()" placeholder="Cari Part No / Nama..." class="w-full max-w-sm px-4 py-2 mb-3 border border-slate-300 rounded-lg text-sm bg-white">
+                    ${html || '<p class="p-8 text-center text-slate-400 italic">Belum ada data.</p>'}
+                </div>`;
         }
 
         function filterMasterProducts() {
-            let filter = document.getElementById('searchMasterProduct').value.toLowerCase();
-            let rows = document.getElementsByClassName('prod-row');
-            for (let i = 0; i < rows.length; i++) {
-                let targets = rows[i].getElementsByClassName('prod-search');
-                let match = false;
-                for (let j = 0; j < targets.length; j++) {
-                    if (targets[j].textContent.toLowerCase().includes(filter)) match = true;
-                }
-                rows[i].style.display = match ? "" : "none";
-            }
+            let filter = document.getElementById('searchMasterProduct').value.trim().toLowerCase();
+            document.querySelectorAll('.prod-row').forEach(r => r.style.display = r.textContent.toLowerCase().includes(filter) ? '' : 'none');
+            document.querySelectorAll('.master-folder').forEach(f => {
+                let hit = [...f.querySelectorAll('.prod-row')].some(r => r.style.display !== 'none');
+                f.style.display = !filter || hit ? '' : 'none';
+                f.open = filter ? hit : openFolders.has(f.dataset.key);
+            });
         }
 
         function renderCustVend(container) {
